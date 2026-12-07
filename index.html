@@ -151,10 +151,10 @@
     return null;                                  // non-temperature units
   }
   function runtimeArray(runtime){
-    // In this Construct 2 project, the measurement Array object is type index 11.
-    var type=runtime&&runtime.types_by_index&&runtime.types_by_index[11];
+    // Measurement Array object
+    var type=runtime&&runtime.types_by_index&&runtime.types_by_index[54];
     return type&&type.instances&&type.instances[0]&&type.instances[0].arr;
-  }
+}
   function collect(){
     var runtime=window.cr_getC2Runtime&&window.cr_getC2Runtime();
     if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu coba lagi.');

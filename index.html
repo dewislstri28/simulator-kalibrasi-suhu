@@ -134,7 +134,7 @@
     </script>
 
 
-<!-- Calibration Lab bridge: reads Construct 2 measurement rows only on explicit parent request. -->
+<!-- Calibration Lab bridge: send readings to Apps Script only after the LMS button is clicked. -->
 <script>
 (function(){
   function readGlobal(runtime,name){
@@ -148,28 +148,21 @@
     if(unitCode===0) return value;                 // Celsius
     if(unitCode===1) return (value-32)*5/9;       // Fahrenheit
     if(unitCode===2) return value-273.15;         // Kelvin
-    return null;                                  // Ohm/mV are not temperature readings
+    return null;                                  // non-temperature units
   }
-  function sendResult(ok,payload,error,targetOrigin){
-    window.parent.postMessage({
-      type:'CALIBRATION_LAB_SIMULATOR_DATA',
-      version:1,
-      ok:!!ok,
-      payload:payload||null,
-      error:error||''
-    },targetOrigin||'*');
+  function runtimeArray(runtime){
+    // In this Construct 2 export, the Array object is type index 54 (not 11).
+    var type=runtime&&runtime.types_by_index&&runtime.types_by_index[54];
+    return type&&type.instances&&type.instances[0]&&type.instances[0].arr;
   }
   function collect(){
     var runtime=window.cr_getC2Runtime&&window.cr_getC2Runtime();
-    if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu klik kembali.');
+    if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu coba lagi.');
     var total=Number(readGlobal(runtime,'Total_Data'))||0;
-    if(total<1) throw new Error('Belum ada pembacaan yang dicatat. Lakukan pengukuran dan tekan tombol Catat terlebih dahulu.');
-    // Array is the Construct 2 global Array object at type index 11 in this export.
-    var type=runtime.types_by_index&&runtime.types_by_index[11];
-    var instance=type&&type.instances&&type.instances[0];
-    var data=instance&&instance.arr;
+    if(total<1) throw new Error('Belum ada pembacaan yang dicatat. Tekan tombol Catat terlebih dahulu.');
+    var data=runtimeArray(runtime);
     if(!data||!data[1]||!data[2]||!data[4]||!data[5]){
-      throw new Error('Struktur data simulator belum mendukung kolom setpoint dan satuan. Muat ulang simulator dari halaman Calibration Lab.');
+      throw new Error('Array hasil pengukuran tidak ditemukan. Pastikan simulator menggunakan versi integrasi terbaru.');
     }
     var groups={};
     for(var i=0;i<total;i++){
@@ -179,7 +172,7 @@
       var unitCode=Number(data[5][i]&&data[5][i][0]);
       if(!Number.isFinite(setpoint)) continue;
       if(unitCode!==0&&unitCode!==1&&unitCode!==2){
-        throw new Error('Ada pembacaan dengan satuan non-suhu (Ω atau mV). Pilih tampilan suhu Celsius, Fahrenheit, atau Kelvin pada simulator sebelum mencatat data.');
+        throw new Error('Ada data dengan satuan bukan suhu (misalnya Ω/mV). Ubah tampilan ke °C, °F, atau K sebelum mencatat.');
       }
       var uut=toCelsius(uutRaw,unitCode), ref=toCelsius(refRaw,unitCode);
       if(uut===null||ref===null) continue;
@@ -192,14 +185,40 @@
       var g=groups[key];
       return {id:'T'+(index+1),setpoint:g.setpoint,referenceReadings:g.referenceReadings,uutReadings:g.uutReadings};
     });
-    if(!points.length) throw new Error('Tidak ada data pengukuran yang valid untuk dikirim.');
+    if(!points.length) throw new Error('Tidak ada data pengukuran valid yang dapat dikirim.');
     return {unit:'°C',points:points,totalReadings:points.reduce(function(s,p){return s+p.uutReadings.length;},0)};
+  }
+  function postToAppsScript(endpoint,body){
+    var text=JSON.stringify(body);
+    if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint)){
+      return Promise.reject(new Error('Alamat penerima Apps Script tidak valid.'));
+    }
+    // text/plain is a CORS-safelisted content type, so the browser does not send OPTIONS preflight.
+    return fetch(endpoint,{
+      method:'POST',
+      mode:'no-cors',
+      credentials:'omit',
+      redirect:'follow',
+      headers:{'Content-Type':'text/plain;charset=UTF-8'},
+      body:text
+    });
   }
   window.addEventListener('message',function(event){
     var msg=event.data||{};
-    if(event.source!==window.parent||msg.type!=='CALIBRATION_LAB_REQUEST_DATA'||msg.version!==1) return;
-    try{ sendResult(true,collect(),'',event.origin); }
-    catch(err){ sendResult(false,null,err&&err.message?err.message:'Data pengukuran simulator tidak dapat dibaca.',event.origin); }
+    if(event.source!==window.parent||msg.type!=='CALIBRATION_LAB_REQUEST_DATA'||msg.version!==2) return;
+    var ticket=String(msg.ticket||'');
+    var endpoint=String(msg.endpoint||'');
+    if(!/^[a-f0-9]{32}$/i.test(ticket)) return;
+    var payload;
+    try{ payload=collect(); }
+    catch(err){
+      postToAppsScript(endpoint,{action:'CALIBRATION_LAB_ERROR',ticket:ticket,error:err&&err.message?err.message:'Data simulator tidak dapat dibaca.'})
+        .catch(function(e){console.error('[Calibration Lab] Gagal mengirim status error:',e);});
+      return;
+    }
+    postToAppsScript(endpoint,{action:'CALIBRATION_LAB_SUBMIT',ticket:ticket,payload:payload})
+      .then(function(){console.log('[Calibration Lab] Data pengukuran dikirim ke endpoint.');})
+      .catch(function(err){console.error('[Calibration Lab] Pengiriman data gagal:',err);});
   });
 })();
 </script>

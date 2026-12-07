@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8" />
@@ -68,7 +68,7 @@
 			<h1>Your browser does not appear to support HTML5.  Try upgrading your browser to the latest version.  <a href="http://www.whatbrowser.org">What is a browser?</a>
 			<br/><br/><a href="http://www.microsoft.com/windows/internet-explorer/default.aspx">Microsoft Internet Explorer</a><br/>
 			<a href="http://www.mozilla.com/firefox/">Mozilla Firefox</a><br/>
-			<a href="https://www.google.com/chrome/">Google Chrome</a><br/>
+			<a href="http://www.google.com/chrome/">Google Chrome</a><br/>
 			<a href="http://www.apple.com/safari/download/">Apple Safari</a></h1>
 		</canvas>
 		
@@ -132,142 +132,5 @@
 			}
 		};
     </script>
-
-
-<!-- Calibration Lab bridge: send readings to Apps Script only after the LMS button is clicked. -->
-<script>
-(function(){
-  function readGlobal(runtime,name){
-    var vars=runtime&&runtime.all_global_vars||[];
-    for(var i=0;i<vars.length;i++) if(vars[i]&&vars[i].name===name) return vars[i].getValue();
-    return null;
-  }
-  function toCelsius(value,unitCode){
-    value=Number(value); unitCode=Number(unitCode);
-    if(!Number.isFinite(value)) return null;
-    if(unitCode===0) return value;                 // Celsius
-    if(unitCode===1) return (value-32)*5/9;       // Fahrenheit
-    if(unitCode===2) return value-273.15;         // Kelvin
-    return null;                                  // non-temperature units
-  }
-  function runtimeArray(runtime) {
-    var c2 = window.cr;
-    var ArrayPlugin = c2 && c2.plugins_ && c2.plugins_.Arr;
-
-    if (!runtime || !runtime.types_by_index || !ArrayPlugin) {
-        return null;
-    }
-
-    var types = runtime.types_by_index;
-
-    for (var i = 0; i < types.length; i++) {
-        var type = types[i];
-
-        if (!type || !type.plugin ||
-            !(type.plugin instanceof ArrayPlugin)) {
-            continue;
-        }
-
-        var instances = type.instances || [];
-
-        for (var j = 0; j < instances.length; j++) {
-            var instance = instances[j];
-            var data = instance && instance.arr;
-
-            if (
-                Array.isArray(data) &&
-                data.length >= 6 &&
-                Array.isArray(data[1]) &&
-                Array.isArray(data[2]) &&
-                Array.isArray(data[4]) &&
-                Array.isArray(data[5])
-            ) {
-                console.log(
-                    "[Calibration Lab] Array ditemukan",
-                    "Indeks:", i,
-                    "Nama:", type.name,
-                    "Jumlah baris:", data[1].length
-                );
-
-                return data;
-            }
-        }
-    }
-
-    console.error(
-        "[Calibration Lab] Objek Array tidak ditemukan",
-        runtime.types_by_index
-    );
-
-    return null;
-}
-  function collect(){
-    var runtime=window.cr_getC2Runtime&&window.cr_getC2Runtime();
-    if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu coba lagi.');
-    var total=Number(readGlobal(runtime,'Total_Data'))||0;
-    if(total<1) throw new Error('Belum ada pembacaan yang dicatat. Tekan tombol Catat terlebih dahulu.');
-    var data=runtimeArray(runtime);
-    if(!data||!data[1]||!data[2]||!data[4]||!data[5]){
-      throw new Error('Array hasil pengukuran tidak ditemukan. Pastikan simulator menggunakan versi integrasi terbaru.');
-    }
-    var groups={};
-    for(var i=0;i<total;i++){
-      var uutRaw=data[1][i]&&data[1][i][0];
-      var refRaw=data[2][i]&&data[2][i][0];
-      var setpoint=Number(data[4][i]&&data[4][i][0]);
-      var unitCode=Number(data[5][i]&&data[5][i][0]);
-      if(!Number.isFinite(setpoint)) continue;
-      if(unitCode!==0&&unitCode!==1&&unitCode!==2){
-        throw new Error('Ada data dengan satuan bukan suhu (misalnya Ω/mV). Ubah tampilan ke °C, °F, atau K sebelum mencatat.');
-      }
-      var uut=toCelsius(uutRaw,unitCode), ref=toCelsius(refRaw,unitCode);
-      if(uut===null||ref===null) continue;
-      var key=setpoint.toFixed(2);
-      if(!groups[key]) groups[key]={setpoint:setpoint,referenceReadings:[],uutReadings:[]};
-      groups[key].referenceReadings.push(Number(ref.toFixed(5)));
-      groups[key].uutReadings.push(Number(uut.toFixed(5)));
-    }
-    var points=Object.keys(groups).sort(function(a,b){return Number(a)-Number(b);}).map(function(key,index){
-      var g=groups[key];
-      return {id:'T'+(index+1),setpoint:g.setpoint,referenceReadings:g.referenceReadings,uutReadings:g.uutReadings};
-    });
-    if(!points.length) throw new Error('Tidak ada data pengukuran valid yang dapat dikirim.');
-    return {unit:'°C',points:points,totalReadings:points.reduce(function(s,p){return s+p.uutReadings.length;},0)};
-  }
-  function postToAppsScript(endpoint,body){
-    var text=JSON.stringify(body);
-    if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint)){
-      return Promise.reject(new Error('Alamat penerima Apps Script tidak valid.'));
-    }
-    // text/plain is a CORS-safelisted content type, so the browser does not send OPTIONS preflight.
-    return fetch(endpoint,{
-      method:'POST',
-      mode:'no-cors',
-      credentials:'omit',
-      redirect:'follow',
-      headers:{'Content-Type':'text/plain;charset=UTF-8'},
-      body:text
-    });
-  }
-  window.addEventListener('message',function(event){
-    var msg=event.data||{};
-    if(event.source!==window.parent||msg.type!=='CALIBRATION_LAB_REQUEST_DATA'||msg.version!==2) return;
-    var ticket=String(msg.ticket||'');
-    var endpoint=String(msg.endpoint||'');
-    if(!/^[a-f0-9]{32}$/i.test(ticket)) return;
-    var payload;
-    try{ payload=collect(); }
-    catch(err){
-      postToAppsScript(endpoint,{action:'CALIBRATION_LAB_ERROR',ticket:ticket,error:err&&err.message?err.message:'Data simulator tidak dapat dibaca.'})
-        .catch(function(e){console.error('[Calibration Lab] Gagal mengirim status error:',e);});
-      return;
-    }
-    postToAppsScript(endpoint,{action:'CALIBRATION_LAB_SUBMIT',ticket:ticket,payload:payload})
-      .then(function(){console.log('[Calibration Lab] Data pengukuran dikirim ke endpoint.');})
-      .catch(function(err){console.error('[Calibration Lab] Pengiriman data gagal:',err);});
-  });
-})();
-</script>
-
 </body> 
 </html> 

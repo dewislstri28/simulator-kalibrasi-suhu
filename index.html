@@ -150,11 +150,57 @@
     if(unitCode===2) return value-273.15;         // Kelvin
     return null;                                  // non-temperature units
   }
-  function runtimeArray(runtime){
-    // Measurement Array object in Construct 2
-    var type=runtime&&runtime.types_by_index&&runtime.types_by_index[11];
-    return type&&type.instances&&type.instances[0]&&type.instances[0].arr;
-  }
+  function runtimeArray(runtime) {
+    var c2 = window.cr;
+    var ArrayPlugin = c2 && c2.plugins_ && c2.plugins_.Arr;
+
+    if (!runtime || !runtime.types_by_index || !ArrayPlugin) {
+        return null;
+    }
+
+    var types = runtime.types_by_index;
+
+    for (var i = 0; i < types.length; i++) {
+        var type = types[i];
+
+        if (!type || !type.plugin ||
+            !(type.plugin instanceof ArrayPlugin)) {
+            continue;
+        }
+
+        var instances = type.instances || [];
+
+        for (var j = 0; j < instances.length; j++) {
+            var instance = instances[j];
+            var data = instance && instance.arr;
+
+            if (
+                Array.isArray(data) &&
+                data.length >= 6 &&
+                Array.isArray(data[1]) &&
+                Array.isArray(data[2]) &&
+                Array.isArray(data[4]) &&
+                Array.isArray(data[5])
+            ) {
+                console.log(
+                    "[Calibration Lab] Array ditemukan",
+                    "Indeks:", i,
+                    "Nama:", type.name,
+                    "Jumlah baris:", data[1].length
+                );
+
+                return data;
+            }
+        }
+    }
+
+    console.error(
+        "[Calibration Lab] Objek Array tidak ditemukan",
+        runtime.types_by_index
+    );
+
+    return null;
+}
   function collect(){
     var runtime=window.cr_getC2Runtime&&window.cr_getC2Runtime();
     if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu coba lagi.');

@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8" />
@@ -132,5 +132,52 @@
 			}
 		};
     </script>
+
+	<!-- Jembatan ke Calibration Lab: simulator HANYA mengirim data saat diminta (tombol "Hitung hasilnya di Kalkulator"). -->
+	<script>
+	(function(){
+		function round2(x){ x = Number(x); return isFinite(x) ? Math.round(x * 100) / 100 : null; }
+		function readSimulator(){
+			var rt = window["cr_getC2Runtime"] && window["cr_getC2Runtime"]();
+			if (!rt) return { ok: false, error: "Simulator belum siap." };
+			var total = 0, resDigits = 2;
+			(rt.all_global_vars || []).forEach(function(v){
+				if (v.name === "Total_Data") total = Number(v.data) || 0;
+				if (v.name === "Resolusi") resDigits = Number(v.data) || 2;
+			});
+			var inst = null;
+			(rt.types_by_index || []).forEach(function(t){
+				if (inst || !t.instances) return;
+				for (var i = 0; i < t.instances.length; i++) {
+					var o = t.instances[i];
+					if (o && Array.isArray(o.arr) && typeof o.cx === "number" && typeof o.cz === "number") { inst = o; break; }
+				}
+			});
+			var rows = [];
+			if (inst) {
+				var n = Math.min(total, inst.cy || 0);
+				for (var y = 0; y < n; y++) {
+					if (!inst.arr[3] || !inst.arr[3][y]) break;
+					rows.push({
+						no: inst.arr[0][y][0],
+						uji: round2(inst.arr[1][y][0]),
+						std: round2(inst.arr[2][y][0]),
+						kor: round2(inst.arr[3][y][0])
+					});
+				}
+			}
+			// Data tercatat berpresisi 2 desimal, jadi resolusi efektif data minimal 0,01 °C.
+			return { ok: true, total: rows.length, resolution: Math.max(Math.pow(10, -resDigits), 0.01), rows: rows };
+		}
+		window.addEventListener("message", function(e){
+			if (!e.data || e.data.type !== "CAL_REQUEST_DATA") return;
+			var msg;
+			try { msg = readSimulator(); } catch (err) { msg = { ok: false, error: String(err && err.message || err) }; }
+			msg.type = "CAL_SIM_DATA";
+			if (e.source) e.source.postMessage(msg, "*");
+		}, false);
+	})();
+	</script>
+
 </body> 
-</html> 
+</html>

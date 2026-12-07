@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8" />
@@ -132,5 +132,77 @@
 			}
 		};
     </script>
+
+
+<!-- Calibration Lab bridge: reads Construct 2 measurement rows only on explicit parent request. -->
+<script>
+(function(){
+  function readGlobal(runtime,name){
+    var vars=runtime&&runtime.all_global_vars||[];
+    for(var i=0;i<vars.length;i++) if(vars[i]&&vars[i].name===name) return vars[i].getValue();
+    return null;
+  }
+  function toCelsius(value,unitCode){
+    value=Number(value); unitCode=Number(unitCode);
+    if(!Number.isFinite(value)) return null;
+    if(unitCode===0) return value;                 // Celsius
+    if(unitCode===1) return (value-32)*5/9;       // Fahrenheit
+    if(unitCode===2) return value-273.15;         // Kelvin
+    return null;                                  // Ohm/mV are not temperature readings
+  }
+  function sendResult(ok,payload,error,targetOrigin){
+    window.parent.postMessage({
+      type:'CALIBRATION_LAB_SIMULATOR_DATA',
+      version:1,
+      ok:!!ok,
+      payload:payload||null,
+      error:error||''
+    },targetOrigin||'*');
+  }
+  function collect(){
+    var runtime=window.cr_getC2Runtime&&window.cr_getC2Runtime();
+    if(!runtime||!runtime.all_global_vars) throw new Error('Simulator belum selesai dimuat. Tunggu sampai alat tampil, lalu klik kembali.');
+    var total=Number(readGlobal(runtime,'Total_Data'))||0;
+    if(total<1) throw new Error('Belum ada pembacaan yang dicatat. Lakukan pengukuran dan tekan tombol Catat terlebih dahulu.');
+    // Array is the Construct 2 global Array object at type index 11 in this export.
+    var type=runtime.types_by_index&&runtime.types_by_index[11];
+    var instance=type&&type.instances&&type.instances[0];
+    var data=instance&&instance.arr;
+    if(!data||!data[1]||!data[2]||!data[4]||!data[5]){
+      throw new Error('Struktur data simulator belum mendukung kolom setpoint dan satuan. Muat ulang simulator dari halaman Calibration Lab.');
+    }
+    var groups={};
+    for(var i=0;i<total;i++){
+      var uutRaw=data[1][i]&&data[1][i][0];
+      var refRaw=data[2][i]&&data[2][i][0];
+      var setpoint=Number(data[4][i]&&data[4][i][0]);
+      var unitCode=Number(data[5][i]&&data[5][i][0]);
+      if(!Number.isFinite(setpoint)) continue;
+      if(unitCode!==0&&unitCode!==1&&unitCode!==2){
+        throw new Error('Ada pembacaan dengan satuan non-suhu (Ω atau mV). Pilih tampilan suhu Celsius, Fahrenheit, atau Kelvin pada simulator sebelum mencatat data.');
+      }
+      var uut=toCelsius(uutRaw,unitCode), ref=toCelsius(refRaw,unitCode);
+      if(uut===null||ref===null) continue;
+      var key=setpoint.toFixed(2);
+      if(!groups[key]) groups[key]={setpoint:setpoint,referenceReadings:[],uutReadings:[]};
+      groups[key].referenceReadings.push(Number(ref.toFixed(5)));
+      groups[key].uutReadings.push(Number(uut.toFixed(5)));
+    }
+    var points=Object.keys(groups).sort(function(a,b){return Number(a)-Number(b);}).map(function(key,index){
+      var g=groups[key];
+      return {id:'T'+(index+1),setpoint:g.setpoint,referenceReadings:g.referenceReadings,uutReadings:g.uutReadings};
+    });
+    if(!points.length) throw new Error('Tidak ada data pengukuran yang valid untuk dikirim.');
+    return {unit:'°C',points:points,totalReadings:points.reduce(function(s,p){return s+p.uutReadings.length;},0)};
+  }
+  window.addEventListener('message',function(event){
+    var msg=event.data||{};
+    if(event.source!==window.parent||msg.type!=='CALIBRATION_LAB_REQUEST_DATA'||msg.version!==1) return;
+    try{ sendResult(true,collect(),'',event.origin); }
+    catch(err){ sendResult(false,null,err&&err.message?err.message:'Data pengukuran simulator tidak dapat dibaca.',event.origin); }
+  });
+})();
+</script>
+
 </body> 
 </html> 
